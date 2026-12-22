@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
+  Building2,
   CalendarDays,
   CheckCircle2,
   Mail,
@@ -32,15 +34,74 @@ const programs = [
   "Tin học ICDL",
 ];
 
+// Phiếu đăng ký gửi về CRM Di-Ichi: tạo ứng viên của "Hệ thống" (không tính cho Sale nào).
+const CRM_API = "https://be.di-ichi.edu.vn";
+
+type Branch = { id: string; name: string };
+
+function apiMessage(body: unknown, fallback: string) {
+  const message = (body as { message?: unknown } | null)?.message;
+  if (Array.isArray(message)) return message.join(" ");
+  return typeof message === "string" && message ? message : fallback;
+}
+
 export default function RegistrationFormPage() {
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [sending, setSending] = useState(false);
+  const [done, setDone] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetch(`${CRM_API}/public/registrations/options`)
+      .then((response) => response.json())
+      .then((body) => setBranches(body?.data?.branches ?? []))
+      .catch(() => setError("Không tải được danh sách cơ sở. Vui lòng tải lại trang."));
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (sending) return;
+    const form = e.currentTarget;
+    const formData = new FormData(form);
+    const text = (name: string) => String(formData.get(name) ?? "").trim();
+    const payload: Record<string, unknown> = {
+      branchId: text("branchId"),
+      studentName: text("studentName"),
+      parentName: text("parentName"),
+      phone: text("phone").replace(/[\s.]/g, ""),
+      programs: formData.getAll("programs").map(String),
+      website: text("website"),
+    };
+    for (const [field, name] of [
+      ["birthDate", "birthday"],
+      ["grade", "grade"],
+      ["school", "school"],
+      ["email", "email"],
+    ]) {
+      const value = text(name);
+      if (value) payload[field] = value;
+    }
 
-    const formData = new FormData(e.currentTarget);
-    console.log(Object.fromEntries(formData));
-
-    alert("Đăng ký thành công! ICHI sẽ liên hệ phụ huynh sớm nhất.");
-    e.currentTarget.reset();
+    setSending(true);
+    setError("");
+    try {
+      const response = await fetch(`${CRM_API}/public/registrations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.success) {
+        setError(apiMessage(body, "Không gửi được phiếu đăng ký, vui lòng thử lại."));
+        return;
+      }
+      form.reset();
+      setDone(true);
+    } catch {
+      setError("Không gửi được phiếu đăng ký, vui lòng kiểm tra kết nối và thử lại.");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -61,7 +122,34 @@ export default function RegistrationFormPage() {
             </p>
           </div>
 
+          {done ? (
+            <div role="status" className="p-8 lg:p-14 text-center">
+              <CheckCircle2 className="mx-auto text-yellow-400" size={56} />
+              <h2 className="mt-5 text-3xl font-black text-slate-900">
+                Đăng ký thành công!
+              </h2>
+              <p className="mt-3 text-slate-600">
+                ICHI sẽ liên hệ phụ huynh sớm nhất.
+              </p>
+              <button
+                type="button"
+                onClick={() => setDone(false)}
+                className="mt-8 h-14 rounded-2xl bg-yellow-400 px-8 font-black text-slate-900 hover:bg-yellow-300 transition"
+              >
+                Đăng ký thêm học viên
+              </button>
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="p-8 lg:p-10 space-y-10">
+            {/* Ô ẩn chống bot: người thật không thấy và để trống. */}
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              className="hidden"
+            />
             {/* THÔNG TIN HỌC VIÊN */}
             <div>
               <h2 className="text-2xl font-black text-slate-900 mb-6">
@@ -69,6 +157,32 @@ export default function RegistrationFormPage() {
               </h2>
 
               <div className="grid md:grid-cols-2 gap-5">
+                <div className="md:col-span-2">
+                  <label className="mb-3 block font-bold text-slate-800">
+                    Cơ sở đăng ký học
+                  </label>
+                  <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 focus-within:border-yellow-400 focus-within:ring-4 focus-within:ring-yellow-100 transition">
+                    <div className="text-yellow-500">
+                      <Building2 size={20} />
+                    </div>
+                    <select
+                      name="branchId"
+                      required
+                      defaultValue=""
+                      className="h-14 w-full bg-transparent text-slate-900 outline-none"
+                    >
+                      <option value="" disabled>
+                        {branches.length ? "Chọn cơ sở" : "Đang tải cơ sở..."}
+                      </option>
+                      {branches.map((branch) => (
+                        <option key={branch.id} value={branch.id}>
+                          {branch.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
                 <Field
                   icon={<User size={20} />}
                   label="Họ tên học viên đăng ký học"
@@ -217,14 +331,25 @@ export default function RegistrationFormPage() {
               </div>
             </div>
 
+            {error && (
+              <p
+                role="alert"
+                className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 font-semibold text-red-700"
+              >
+                {error}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-yellow-400 text-slate-900 font-black text-lg hover:bg-yellow-300 transition"
+              disabled={sending}
+              className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-yellow-400 text-slate-900 font-black text-lg hover:bg-yellow-300 transition disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Send size={22} />
-              Gửi phiếu đăng ký
+              {sending ? "Đang gửi..." : "Gửi phiếu đăng ký"}
             </button>
           </form>
+          )}
         </div>
       </section>
     </main>
@@ -257,6 +382,8 @@ function Field({
           name={name}
           type={type}
           required={name !== "email"}
+          pattern={name === "phone" ? "(\\+84|0)[0-9 .]{9,13}" : undefined}
+          title={name === "phone" ? "Số điện thoại bắt đầu bằng 0 hoặc +84" : undefined}
           placeholder={placeholder}
           className="h-14 w-full bg-transparent text-slate-900 placeholder:text-slate-400 outline-none"
         />
